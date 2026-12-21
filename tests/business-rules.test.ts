@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { canReviewShop } from "../src/lib/moderation";
+import { productInput, shopInput } from "../src/lib/validation";
+import {
+  discountPercent,
+  formatMMK,
+  mapsDirections,
+  parseYangonInput,
+  toYangonInput,
+} from "../src/lib/utils";
+
+const food = {
+  name: "Butter croissant",
+  description: "",
+  category: "Bakery",
+  type: "FOOD",
+  originalPrice: "15000",
+  discountedPrice: "9000",
+  quantity: "3",
+  expiresAt: "2099-11-21T17:45",
+};
+
+describe("listing validation", () => {
+  it("validates whole MMK prices and computes the discount", () => {
+    expect(productInput.parse(food).originalPrice).toBe(15000);
+    expect(discountPercent(15000, 9000)).toBe(40);
+    expect(formatMMK(9000)).toBe("9,000 MMK");
+    for (const discountedPrice of ["0", "15000", "19000", "100.5"]) {
+      expect(productInput.safeParse({ ...food, discountedPrice }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("requires future food expiry and permits goods with no expiry", () => {
+    expect(productInput.safeParse({ ...food, expiresAt: "" }).success).toBe(
+      false,
+    );
+    expect(
+      productInput.safeParse({ ...food, expiresAt: "2020-01-01T12:00" })
+        .success,
+    ).toBe(false);
+    expect(
+      productInput.safeParse({
+        ...food,
+        type: "GOODS",
+        expiresAt: "2020-01-01T12:00",
+      }).success,
+    ).toBe(false);
+    expect(
+      productInput.parse({
+        ...food,
+        type: "GOODS",
+        quantity: "0",
+        expiresAt: "",
+      }),
+    ).toMatchObject({ quantity: 0, expiresAt: null });
+    expect(productInput.safeParse({ ...food, quantity: "-1" }).success).toBe(
+      false,
+    );
+  });
+
+  it("validates Yangon date input and converts it consistently to UTC", () => {
+    const date = parseYangonInput("2099-11-21T17:45");
+    expect(date?.toISOString()).toBe("2099-11-21T11:15:00.000Z");
+    expect(toYangonInput(date!)).toBe("2099-11-21T17:45");
+    expect(parseYangonInput("2099-02-30T10:00")).toBeNull();
+  });
+});
+
+describe("shop verification and location", () => {
+  const shop = {
+    name: "Demo shop",
+    description: "A Yangon shop",
+    category: "Grocery",
+    phone: "09 000 000 011",
+    township: "Sanchaung",
+    address: "123 Padonmar Street",
+    latitude: "16.8028",
+    longitude: "96.1309",
+    hours: "",
+  };
+
+  it("validates townships and coordinates and constructs Google Maps links", () => {
+    const parsed = shopInput.parse(shop);
+    expect(mapsDirections(parsed.latitude, parsed.longitude)).toBe(
+      "https://www.google.com/maps/dir/?api=1&destination=16.8028,96.1309",
+    );
+    expect(shopInput.safeParse({ ...shop, township: "Hledan" }).success).toBe(
+      false,
+    );
+    expect(shopInput.safeParse({ ...shop, latitude: "" }).success).toBe(false);
+    expect(shopInput.safeParse({ ...shop, longitude: "100.00" }).success).toBe(
+      false,
+    );
+  });
+
+  it("requires resubmission after rejection and permits restoring suspended shops", () => {
+    expect(canReviewShop("PENDING", "APPROVED")).toBe(true);
+    expect(canReviewShop("PENDING", "REJECTED")).toBe(true);
+    expect(canReviewShop("REJECTED", "APPROVED")).toBe(false);
+    expect(canReviewShop("APPROVED", "SUSPENDED")).toBe(true);
+    expect(canReviewShop("SUSPENDED", "APPROVED")).toBe(true);
+  });
+});

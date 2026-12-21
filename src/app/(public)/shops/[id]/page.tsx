@@ -1,0 +1,95 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, eq } from "drizzle-orm";
+import { ArrowLeft, MapPin, Phone } from "lucide-react";
+import { Directions, ProductCard } from "@/components/marketplace";
+import { ReportForm } from "@/components/report-form";
+import { Empty, Photo } from "@/components/ui";
+import { products } from "@/db/schema";
+import { findPublicShop, listings, publicListing } from "@/lib/marketplace";
+
+export const dynamic = "force-dynamic";
+
+export default async function ShopDetail({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ page?: string }>;
+}) {
+  const shop = await findPublicShop((await params).id);
+  if (!shop) notFound();
+  const rawPage = (await searchParams).page;
+  const page =
+    typeof rawPage === "string" && /^\d+$/.test(rawPage)
+      ? Math.min(1000, Math.max(1, Number(rawPage)))
+      : 1;
+  const deals = await listings(
+    and(publicListing, eq(products.shopId, shop.id)),
+    13,
+    (page - 1) * 12,
+  );
+  return (
+    <div className="container page-space">
+      <Link href="/#deals" className="back-link">
+        <ArrowLeft size={16} aria-hidden /> Back to deals
+      </Link>
+      <div className="detail-grid">
+        <Photo
+          src={shop.photo}
+          alt={shop.name}
+          className="detail-photo"
+          eager
+          sizes="(max-width: 680px) 100vw, 50vw"
+        />
+        <section className="stack detail-info">
+          <div className="inline">
+            <span className="badge">{shop.category}</span>
+            <span className="badge badge-approved">Shop details reviewed</span>
+          </div>
+          <h1>{shop.name}</h1>
+          <p className="description">{shop.description}</p>
+          <p className="inline">
+            <MapPin size={17} aria-hidden /> {shop.address}, {shop.township}
+          </p>
+          <a
+            href={`tel:${shop.phone.replace(/[^+\d]/g, "")}`}
+            className="text-link inline"
+          >
+            <Phone size={16} aria-hidden /> {shop.phone}
+          </a>
+          {shop.hours && <p className="muted">{shop.hours}</p>}
+          <Directions shop={shop} />
+          <ReportForm type="SHOP" id={shop.id} />
+        </section>
+      </div>
+      <div className="deals-heading">
+        <h2>Available deals</h2>
+      </div>
+      {deals.length ? (
+        <div className="deal-grid">
+          {deals.slice(0, 12).map(({ product }) => (
+            <ProductCard key={product.id} product={product} shop={shop} />
+          ))}
+        </div>
+      ) : (
+        <Empty title="No available products from this shop" />
+      )}
+      {(page > 1 || deals.length > 12) && (
+        <nav className="pagination" aria-label="Shop deal pages">
+          {page > 1 && (
+            <Link className="button secondary" href={`?page=${page - 1}`}>
+              Previous
+            </Link>
+          )}
+          <span>Page {page}</span>
+          {deals.length > 12 && page < 1000 && (
+            <Link className="button secondary" href={`?page=${page + 1}`}>
+              Next
+            </Link>
+          )}
+        </nav>
+      )}
+    </div>
+  );
+}
