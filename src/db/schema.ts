@@ -6,6 +6,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -14,9 +15,11 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import {
+  correctionStatuses,
   productCategories,
   productStatuses,
   productTypes,
+  productTypeByCategory,
   reportReasons,
   reportStatuses,
   roles,
@@ -25,9 +28,15 @@ import {
   targetTypes,
 } from "../data/options";
 import { townships, yangonBounds } from "../data/townships";
+import type { ReportEvidence } from "../lib/report-evidence";
+import type { ShopDetails } from "../lib/validation";
 
 export const role = pgEnum("role", roles);
 export const shopStatus = pgEnum("shop_status", shopStatuses);
+export const correctionStatus = pgEnum(
+  "shop_correction_status",
+  correctionStatuses,
+);
 export const productStatus = pgEnum("product_status", productStatuses);
 export const productType = pgEnum("product_type", productTypes);
 export const reportStatus = pgEnum("report_status", reportStatuses);
@@ -130,6 +139,17 @@ export const shops = pgTable(
     photo: text("photo").notNull(),
     hours: text("hours"),
     status: shopStatus("status").default("PENDING").notNull(),
+    firstPublishedAt: time("first_published_at"),
+    requiresCorrections: boolean("requires_corrections")
+      .default(false)
+      .notNull(),
+    correctionStatus: correctionStatus("correction_status"),
+    correctionRevision: uuid("correction_revision"),
+    proposedCorrection: jsonb("proposed_correction").$type<{
+      details: ShopDetails;
+      explanation: string | null;
+    }>(),
+    correctionResponse: text("correction_response"),
     reason: text("reason"),
     reviewedBy: text("reviewed_by").references(() => user.id),
     reviewedAt: time("reviewed_at"),
@@ -138,12 +158,30 @@ export const shops = pgTable(
   (t) => [
     index("shops_status_idx").on(t.status),
     index("shops_township_idx").on(t.township),
+    index("shops_correction_status_idx").on(t.correctionStatus),
+    check(
+      "shops_correction_state",
+      sql`(not ${t.requiresCorrections} or ${t.status} = 'SUSPENDED')
+        and ((${t.correctionStatus} is null and ${t.correctionRevision} is null and ${t.proposedCorrection} is null)
+          or (${t.status} = 'SUSPENDED' and ${t.correctionStatus} is not null and ${t.correctionRevision} is not null and ${t.proposedCorrection} is not null))
+        and (${t.correctionStatus} is distinct from 'REJECTED' or ${t.correctionResponse} is not null)`,
+    ),
     check(
       "shops_yangon_coordinates",
       sql`${t.latitude} between ${sql.raw(String(yangonBounds.south))} and ${sql.raw(String(yangonBounds.north))} and ${t.longitude} between ${sql.raw(String(yangonBounds.west))} and ${sql.raw(String(yangonBounds.east))}`,
     ),
   ],
 );
+
+function categoriesRequiring(type: "FOOD" | "GOODS") {
+  // Drizzle CHECK constraints are DDL and require literals from the static category list.
+  return sql.join(
+    productCategories
+      .filter((category) => productTypeByCategory[category] === type)
+      .map((category) => sql.raw(`'${category.replaceAll("'", "''")}'`)),
+    sql`, `,
+  );
+}
 
 export const products = pgTable(
   "products",
@@ -156,12 +194,16 @@ export const products = pgTable(
     description: text("description").notNull(),
     category: productCategory("category").notNull(),
     type: productType("type").notNull(),
+    needsClassificationCorrection: boolean("needs_classification_correction")
+      .default(false)
+      .notNull(),
     photo: text("photo").notNull(),
     originalPrice: integer("original_price").notNull(),
     discountedPrice: integer("discounted_price").notNull(),
     quantity: integer("quantity").notNull(),
     expiresAt: time("expires_at"),
     status: productStatus("status").default("ACTIVE").notNull(),
+    firstPublishedAt: time("first_published_at"),
     ...timestamps(),
   },
   (t) => [
@@ -176,6 +218,13 @@ export const products = pgTable(
     check(
       "products_quantity",
       sql`${t.quantity} >= 0 and (${t.status} <> 'ACTIVE' or ${t.quantity} > 0) and (${t.status} <> 'SOLD_OUT' or ${t.quantity} = 0)`,
+    ),
+    check(
+      "products_category_type",
+      sql`${t.needsClassificationCorrection} or (
+        (${t.category} not in (${categoriesRequiring("FOOD")}) or ${t.type} = 'FOOD')
+        and (${t.category} not in (${categoriesRequiring("GOODS")}) or ${t.type} = 'GOODS')
+      )`,
     ),
     check(
       "products_food_expiry",
@@ -197,6 +246,7 @@ export const reports = pgTable(
     reason: reportReason("reason").notNull(),
     description: text("description"),
     status: reportStatus("status").default("PENDING").notNull(),
+    targetSnapshot: jsonb("target_snapshot").$type<ReportEvidence>(),
     resolutionNote: text("resolution_note"),
     reviewedBy: text("reviewed_by").references(() => user.id),
     createdAt: time("created_at").defaultNow().notNull(),
@@ -244,3 +294,14 @@ export const moderationEvents = pgTable(
     ),
   ],
 );
+
+export const photoFiles = pgTable("photo_files", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  reference: text("reference").unique().notNull(),
+  managed: boolean("managed").default(false).notNull(),
+  createdAt: time("created_at").defaultNow().notNull(),
+  withdrawnAt: time("withdrawn_at"),
+  withdrawnBy: text("withdrawn_by").references(() => user.id),
+  withdrawalReason: text("withdrawal_reason"),
+  deletedAt: time("deleted_at"),
+});

@@ -1,13 +1,29 @@
-import type { shopStatuses } from "../data/options";
+import type { correctionStatuses, shopStatuses } from "../data/options";
 
 type ShopStatus = (typeof shopStatuses)[number];
-export const shopDecisions = {
+type ShopDecision = Exclude<ShopStatus, "PENDING">;
+type ReviewableShop = {
+  status: ShopStatus;
+  requiresCorrections: boolean;
+  correctionStatus: (typeof correctionStatuses)[number] | null;
+};
+
+const shopDecisions: Record<ShopStatus, readonly ShopDecision[]> = {
   PENDING: ["APPROVED", "REJECTED"],
   APPROVED: ["SUSPENDED"],
   REJECTED: [],
   SUSPENDED: ["APPROVED"],
-} satisfies Record<ShopStatus, ShopStatus[]>;
+};
 
-export function canReviewShop(current: ShopStatus, next: ShopStatus) {
-  return (shopDecisions[current] as readonly ShopStatus[]).includes(next);
+export function availableShopDecisions(shop: ReviewableShop) {
+  if (
+    shop.status === "SUSPENDED" &&
+    (shop.requiresCorrections || shop.correctionStatus)
+  )
+    return [];
+  return shopDecisions[shop.status];
+}
+
+export function canReviewShop(shop: ReviewableShop, next: ShopStatus) {
+  return next !== "PENDING" && availableShopDecisions(shop).includes(next);
 }

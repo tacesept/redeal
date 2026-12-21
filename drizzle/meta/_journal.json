@@ -8,6 +8,20 @@
       "when": 1797861391955,
       "tag": "0000_marketplace",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797865793721,
+      "tag": "0001_shop_corrections_and_product_classification",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797867352692,
+      "tag": "0002_publication_evidence_and_photos",
+      "breakpoints": true
     }
   ]
 }

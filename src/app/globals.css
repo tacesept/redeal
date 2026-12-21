@@ -815,3 +815,14 @@ td form {
     font-size: 0.7rem;
   }
 }
+
+.checkbox-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkbox-option input {
+  width: auto;
+  min-height: auto;
+}

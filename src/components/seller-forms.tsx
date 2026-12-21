@@ -1,29 +1,36 @@
+import { photoPath } from "@/lib/photo-path";
 import { saveProduct, saveShop } from "@/app/seller/actions";
-import { shopCategories, productCategories } from "@/data/options";
+import { shopCategories } from "@/data/options";
 import { townships } from "@/data/townships";
 import type { products, shops } from "@/db/schema";
 import { toYangonInput } from "@/lib/utils";
 import { ActionForm } from "./action-form";
 import { Coordinates } from "./coordinates";
+import { ProductClassificationFields } from "./product-classification-fields";
 import { Field, Photo, Select } from "./ui";
 
 export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
+  const details = shop?.proposedCorrection?.details ?? shop;
+  const suspended = shop?.status === "SUSPENDED";
+
   return (
     <div className="panel">
       <ActionForm
         action={saveShop.bind(null, shop?.updatedAt.getTime() ?? null)}
         label={
-          shop?.status === "REJECTED"
-            ? "Resubmit for review"
-            : shop
-              ? "Save shop"
-              : "Submit for review"
+          suspended
+            ? "Submit for re-verification"
+            : shop?.status === "REJECTED"
+              ? "Resubmit for review"
+              : shop
+                ? "Save shop"
+                : "Submit for review"
         }
       >
         <Field label="Shop name">
           <input
             name="name"
-            defaultValue={shop?.name}
+            defaultValue={details?.name}
             required
             maxLength={100}
           />
@@ -33,7 +40,7 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
             <Select
               name="category"
               options={shopCategories}
-              value={shop?.category}
+              value={details?.category}
               placeholder="Choose a category"
               required
             />
@@ -42,7 +49,7 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
             <input
               name="phone"
               type="tel"
-              defaultValue={shop?.phone}
+              defaultValue={details?.phone}
               required
               maxLength={25}
             />
@@ -51,7 +58,7 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
         <Field label="Shop description">
           <textarea
             name="description"
-            defaultValue={shop?.description}
+            defaultValue={details?.description}
             required
             maxLength={1000}
           />
@@ -61,7 +68,7 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
             <Select
               name="township"
               options={townships}
-              value={shop?.township}
+              value={details?.township}
               placeholder="Choose a township"
               required
             />
@@ -69,23 +76,31 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
           <Field label="Full address">
             <input
               name="address"
-              defaultValue={shop?.address}
+              defaultValue={details?.address}
               required
               maxLength={240}
             />
           </Field>
         </div>
-        <Coordinates lat={shop?.latitude} lng={shop?.longitude} />
+        <Coordinates lat={details?.latitude} lng={details?.longitude} />
         <Field label="Opening hours (optional)">
           <input
             name="hours"
-            defaultValue={shop?.hours ?? ""}
+            defaultValue={details?.hours ?? ""}
             placeholder="Monday–Saturday, 8 AM–6 PM"
             maxLength={240}
           />
         </Field>
-        {shop && (
-          <Photo src={shop.photo} alt={shop.name} className="form-photo" />
+        {details && shop && (
+          <Photo
+            src={photoPath(
+              shop.proposedCorrection ? "correction" : "shop",
+              shop.id,
+              true,
+            )}
+            alt={details.name}
+            className="form-photo"
+          />
         )}
         <Field
           label={shop ? "Replace shop photo (optional)" : "Shop photo"}
@@ -98,6 +113,15 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
             required={!shop}
           />
         </Field>
+        {suspended && (
+          <Field label="Explanation of corrections (optional)">
+            <textarea
+              name="correctionExplanation"
+              maxLength={1000}
+              defaultValue={shop.proposedCorrection?.explanation ?? ""}
+            />
+          </Field>
+        )}
       </ActionForm>
     </div>
   );
@@ -126,23 +150,16 @@ export function ProductForm({
             maxLength={100}
           />
         </Field>
-        <div className="field-grid">
-          <Field label="Category">
-            <Select
-              name="category"
-              options={productCategories}
-              value={product?.category}
-              placeholder="Choose a category"
-              required
-            />
-          </Field>
-          <Field label="Product type">
-            <select name="type" defaultValue={product?.type ?? "FOOD"}>
-              <option value="FOOD">Food</option>
-              <option value="GOODS">Goods</option>
-            </select>
-          </Field>
-        </div>
+        <ProductClassificationFields
+          initialCategory={product?.category}
+          initialType={product?.type}
+        />
+        {product?.needsClassificationCorrection && (
+          <p className="notice">
+            Update the category, type, or expiry to make this listing eligible
+            again.
+          </p>
+        )}
         <Field label="Description">
           <textarea
             name="description"
@@ -196,7 +213,7 @@ export function ProductForm({
         </Field>
         {product && (
           <Photo
-            src={product.photo}
+            src={photoPath("product", product.id, true)}
             alt={product.name}
             className="form-photo"
           />

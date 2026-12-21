@@ -43,6 +43,7 @@ describe("listing validation", () => {
     expect(
       productInput.safeParse({
         ...food,
+        category: "Household goods",
         type: "GOODS",
         expiresAt: "2020-01-01T12:00",
       }).success,
@@ -50,6 +51,7 @@ describe("listing validation", () => {
     expect(
       productInput.parse({
         ...food,
+        category: "Household goods",
         type: "GOODS",
         quantity: "0",
         expiresAt: "",
@@ -58,6 +60,31 @@ describe("listing validation", () => {
     expect(productInput.safeParse({ ...food, quantity: "-1" }).success).toBe(
       false,
     );
+  });
+
+  it("rejects contradictory submitted product categories and types", () => {
+    const bakeryGoods = productInput.safeParse({
+      ...food,
+      type: "GOODS",
+      expiresAt: "",
+      needsClassificationCorrection: true,
+    });
+    expect(bakeryGoods.success).toBe(false);
+    expect(bakeryGoods.error?.issues[0]?.path).toEqual(["type"]);
+    expect(
+      productInput.safeParse({ ...food, category: "Personal care" }).success,
+    ).toBe(false);
+    expect(
+      productInput.safeParse({ ...food, category: "Groceries" }).success,
+    ).toBe(true);
+    expect(
+      productInput.safeParse({
+        ...food,
+        category: "Groceries",
+        type: "GOODS",
+        expiresAt: "",
+      }).success,
+    ).toBe(true);
   });
 
   it("validates Yangon date input and converts it consistently to UTC", () => {
@@ -95,11 +122,36 @@ describe("shop verification and location", () => {
     );
   });
 
-  it("requires resubmission after rejection and permits restoring suspended shops", () => {
-    expect(canReviewShop("PENDING", "APPROVED")).toBe(true);
-    expect(canReviewShop("PENDING", "REJECTED")).toBe(true);
-    expect(canReviewShop("REJECTED", "APPROVED")).toBe(false);
-    expect(canReviewShop("APPROVED", "SUSPENDED")).toBe(true);
-    expect(canReviewShop("SUSPENDED", "APPROVED")).toBe(true);
+  it("requires resubmission after rejection and permits ordinary restoration only without an active correction requirement", () => {
+    const shop = { requiresCorrections: false, correctionStatus: null };
+    expect(canReviewShop({ ...shop, status: "PENDING" }, "APPROVED")).toBe(
+      true,
+    );
+    expect(canReviewShop({ ...shop, status: "PENDING" }, "REJECTED")).toBe(
+      true,
+    );
+    expect(canReviewShop({ ...shop, status: "REJECTED" }, "APPROVED")).toBe(
+      false,
+    );
+    expect(canReviewShop({ ...shop, status: "APPROVED" }, "SUSPENDED")).toBe(
+      true,
+    );
+    expect(canReviewShop({ ...shop, status: "SUSPENDED" }, "APPROVED")).toBe(
+      true,
+    );
+    expect(
+      canReviewShop(
+        { ...shop, status: "SUSPENDED", requiresCorrections: true },
+        "APPROVED",
+      ),
+    ).toBe(false);
+    for (const correctionStatus of ["AWAITING_REVIEW", "REJECTED"] as const) {
+      expect(
+        canReviewShop(
+          { ...shop, status: "SUSPENDED", correctionStatus },
+          "APPROVED",
+        ),
+      ).toBe(false);
+    }
   });
 });

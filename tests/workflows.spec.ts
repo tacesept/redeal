@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Pool } from "pg";
-import { testDatabase } from "./test-database";
+import { clearTestAuthLimits, testDatabase } from "./test-database";
 import { toYangonInput } from "../src/lib/utils";
+
+test.beforeAll(clearTestAuthLimits);
 
 const demoPassword = "ReDeal-demo-2026!";
 const bakeryShop = "/shops/20000000-0000-4000-8001-000000000001";
@@ -16,15 +18,30 @@ async function register(page: Page, email: string, seller = false) {
     .fill(seller ? "Test Shop Owner" : "Test Buyer");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(demoPassword);
+  const submitted = page.waitForRequest((request) =>
+    new URL(request.url()).pathname.endsWith("/sign-up/email"),
+  );
   await page.getByRole("button", { name: "Create account" }).click();
+  expect((await submitted).method()).toBe("POST");
+  expect(new URL((await submitted).url()).searchParams.has("password")).toBe(
+    false,
+  );
 }
 
 async function login(page: Page, email: string) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(demoPassword);
+  const submitted = page.waitForRequest((request) =>
+    new URL(request.url()).pathname.endsWith("/sign-in/email"),
+  );
   await page.getByRole("button", { name: "Sign in" }).click();
+  expect((await submitted).method()).toBe("POST");
+  expect(new URL((await submitted).url()).searchParams.has("password")).toBe(
+    false,
+  );
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("password")).toBe(false);
 }
 
 function acceptNextDialog(page: Page) {
@@ -99,7 +116,7 @@ test("seller, buyer, and admin complete the listing and moderation workflow", as
       .getByRole("combobox", { name: /^Decision/ })
       .selectOption("REJECTED");
     await admin
-      .getByLabel("Reason")
+      .getByRole("textbox", { name: /^Reason Required/ })
       .fill("Please confirm the full street address.");
     acceptNextDialog(admin);
     await admin.getByRole("button", { name: "Save decision" }).click();
@@ -187,7 +204,7 @@ test("seller, buyer, and admin complete the listing and moderation workflow", as
     const photo = await buyer
       .getByRole("img", { name: productName })
       .getAttribute("src");
-    expect(photo).toMatch(/^\/api\/images\/.+\.webp$/);
+    expect(photo).toBe(`/api/photos/product/${productPath.split("/").pop()}`);
     const photoResponse = await buyer.request.get(photo!);
     expect(photoResponse.status()).toBe(200);
     expect(photoResponse.headers()["content-type"]).toBe("image/webp");
@@ -254,7 +271,14 @@ test("seller, buyer, and admin complete the listing and moderation workflow", as
     await admin
       .getByRole("combobox", { name: /^Decision/ })
       .selectOption("SUSPENDED");
-    await admin.getByLabel("Reason").fill("Address requires follow-up.");
+    await admin
+      .getByRole("textbox", { name: /^Reason Required/ })
+      .fill("Temporary suspension for review.");
+    await admin
+      .getByRole("checkbox", {
+        name: "Require seller corrections before restoration",
+      })
+      .uncheck();
     acceptNextDialog(admin);
     await admin.getByRole("button", { name: "Save decision" }).click();
     await expect(
@@ -388,4 +412,355 @@ test("public account registration rejects the administrator role", async ({
     },
   });
   expect(response.status()).toBe(400);
+});
+
+test("credential forms fail closed without JavaScript", async ({
+  browser,
+  baseURL,
+}) => {
+  const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+  try {
+    for (const path of ["/login", "/register", "/register?role=seller"]) {
+      await page.goto(path);
+      const form = page.locator("form");
+      const button = form.getByRole("button");
+      await expect(form).toHaveAttribute("method", "post");
+      await expect(form.getByLabel("Password")).toBeDisabled();
+      await expect(button).toBeDisabled();
+      const box = (await button.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(page).toHaveURL(new URL(path, baseURL).href);
+      expect(
+        await form.evaluate((element) =>
+          Array.from(new FormData(element as HTMLFormElement).keys()),
+        ),
+      ).toEqual([]);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("suspended shops recover through review of the current correction revision", async ({
+  browser,
+  baseURL,
+}) => {
+  const buyer = await browser.newPage({ baseURL });
+  const admin = await browser.newPage({ baseURL });
+  const seller = await browser.newPage({ baseURL });
+  const pool = new Pool({ connectionString: testDatabase() });
+  const shopId = "20000000-0000-4000-8001-000000000002";
+  const shopName = "Green Corner Grocer";
+  const shopPath = `/shops/${shopId}`;
+  const reviewPath = `/admin/shops/${shopId}`;
+  const note = `Incorrect location follow-up ${Date.now()}`;
+
+  try {
+    const { rows: fixtures } = await pool.query<{ id: string; name: string }>(
+      `
+      INSERT INTO products (shop_id, name, description, category, type, photo,
+        original_price, discounted_price, quantity, expires_at, status)
+      SELECT $1, name, 'Re-verification test fixture', 'Household goods', 'GOODS',
+        '/demo/produce.jpg', 10000, 8000, quantity, expiry, status::product_status
+      FROM (VALUES
+        ('Recovery eligible', 3, NULL, 'ACTIVE'),
+        ('Recovery expired', 3, now() - interval '1 hour', 'ACTIVE'),
+        ('Recovery sold out', 0, NULL, 'SOLD_OUT'),
+        ('Recovery removed', 3, NULL, 'REMOVED'),
+        ('Recovery hidden', 3, NULL, 'HIDDEN')
+      ) AS fixture(name, quantity, expiry, status)
+      RETURNING id, name`,
+      [shopId],
+    );
+    const eligible = fixtures.find(
+      (fixture) => fixture.name === "Recovery eligible",
+    )!;
+
+    await login(buyer, "buyer@redeal.test");
+    await buyer.goto(shopPath);
+    await expect(
+      buyer.getByRole("link", { name: eligible.name }).first(),
+    ).toBeVisible();
+    await buyer.getByText("Report shop", { exact: true }).click();
+    await buyer.getByLabel("Reason").selectOption("Incorrect shop location");
+    await buyer.getByLabel("Explanation (optional)").fill(note);
+    await buyer.getByRole("button", { name: "Submit report" }).click();
+    await expect(buyer.getByText("Report submitted for review.")).toBeVisible();
+
+    await login(admin, "admin@redeal.test");
+    await admin.goto("/admin/reports?status=PENDING");
+    await admin
+      .getByRole("link", { name: shopName, exact: true })
+      .first()
+      .click();
+    await expect(admin.getByText(note)).toBeVisible();
+    await admin.getByRole("link", { name: "Review reported shop" }).click();
+    await expect(admin).toHaveURL(new URL(reviewPath, baseURL).href);
+    await admin
+      .getByRole("combobox", { name: /^Decision/ })
+      .selectOption("SUSPENDED");
+    await admin
+      .getByRole("textbox", { name: /^Reason Required/ })
+      .fill("Correct the address and map pin.");
+    await expect(
+      admin.getByRole("checkbox", {
+        name: "Require seller corrections before restoration",
+      }),
+    ).toBeChecked();
+    acceptNextDialog(admin);
+    await admin.getByRole("button", { name: "Save decision" }).click();
+    await expect(
+      admin.locator(".page-heading").getByText("suspended", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      admin.getByRole("button", { name: "Save decision", exact: true }),
+    ).toHaveCount(0);
+    await unavailable(buyer, shopPath);
+    await unavailable(buyer, `/products/${eligible.id}`);
+    await unavailable(buyer, reviewPath);
+
+    await login(seller, "seller2@redeal.test");
+    await expect(
+      seller.getByText("Correct the address and map pin."),
+    ).toBeVisible();
+    await unavailable(seller, reviewPath);
+    await seller.goto("/seller/products/new");
+    await expect(
+      seller.getByRole("heading", { name: "Shop approval required" }),
+    ).toBeVisible();
+
+    async function submitCorrection(
+      address: string,
+      latitude: string,
+      longitude: string,
+    ) {
+      await seller.goto("/seller/settings");
+      await seller.getByLabel("Full address").fill(address);
+      await seller.getByLabel("Latitude").fill(latitude);
+      await seller.getByLabel("Longitude").fill(longitude);
+      await seller
+        .getByLabel("Explanation of corrections (optional)")
+        .fill("Updated the pickup address and entrance pin.");
+      await seller
+        .getByRole("button", { name: "Submit for re-verification" })
+        .click();
+      await expect(seller).toHaveURL(new URL("/seller", baseURL).href);
+      await expect(
+        seller.getByText("Awaiting re-verification", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        seller.getByText("suspended", { exact: true }),
+      ).toBeVisible();
+    }
+
+    await submitCorrection("8 Test Market Lane", "16.824", "96.129");
+    await unavailable(buyer, shopPath);
+    await unavailable(buyer, `/products/${eligible.id}`);
+    await admin.goto("/admin/shops?status=AWAITING_REVIEW");
+    await admin.getByRole("link", { name: shopName, exact: true }).click();
+    await expect(admin.getByText("8 Test Market Lane, Kamayut")).toBeVisible();
+    await expect(
+      admin.getByText("Updated the pickup address and entrance pin."),
+    ).toBeVisible();
+    await admin
+      .getByRole("combobox", { name: /^Correction decision/ })
+      .selectOption("REJECTED");
+    await admin
+      .getByLabel("Response to seller")
+      .fill("Use the pickup entrance number.");
+    acceptNextDialog(admin);
+    await admin
+      .getByRole("button", { name: "Save correction decision" })
+      .click();
+    await expect(
+      admin
+        .locator(".page-heading")
+        .getByText("Corrections rejected", { exact: true }),
+    ).toBeVisible();
+    await seller.goto("/seller");
+    await expect(
+      seller.getByText("Corrections rejected", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      seller.getByText("Use the pickup entrance number."),
+    ).toBeVisible();
+    await expect(
+      seller.getByText("Correct the address and map pin."),
+    ).toBeVisible();
+
+    await submitCorrection("10 Test Market Lane", "16.825", "96.13");
+    await admin.goto(reviewPath);
+    await admin
+      .getByRole("combobox", { name: /^Correction decision/ })
+      .selectOption("APPROVED");
+    await submitCorrection("12 Test Market Lane", "16.826", "96.131");
+    acceptNextDialog(admin);
+    await admin
+      .getByRole("button", { name: "Save correction decision" })
+      .click();
+    await expect(admin.locator("main").getByRole("alert")).toContainText(
+      "The request changed",
+    );
+    await unavailable(buyer, `/products/${eligible.id}`);
+
+    await admin.reload();
+    await expect(admin.getByText("12 Test Market Lane, Kamayut")).toBeVisible();
+    await admin
+      .getByRole("combobox", { name: /^Correction decision/ })
+      .selectOption("APPROVED");
+    await admin
+      .getByLabel("Response to seller")
+      .fill("The updated map pin matches the address.");
+    acceptNextDialog(admin);
+    await admin
+      .getByRole("button", { name: "Save correction decision" })
+      .click();
+    await expect(
+      admin.locator(".page-heading").getByText("approved", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      admin.getByRole("heading", { name: "Moderation history" }),
+    ).toBeVisible();
+    await expect(
+      admin.getByText("Use the pickup entrance number."),
+    ).toBeVisible();
+    await seller.goto("/seller");
+    await expect(
+      seller.getByText("The updated map pin matches the address."),
+    ).toBeVisible();
+
+    await buyer.goto(`/products/${eligible.id}`);
+    await expect(
+      buyer.getByRole("heading", { name: eligible.name }),
+    ).toBeVisible();
+    await expect(
+      buyer.getByRole("link", { name: "Get Directions" }),
+    ).toHaveAttribute(
+      "href",
+      "https://www.google.com/maps/dir/?api=1&destination=16.826,96.131",
+    );
+    for (const fixture of fixtures.filter((item) => item.id !== eligible.id)) {
+      await unavailable(buyer, `/products/${fixture.id}`);
+    }
+
+    const { rows: events } = await pool.query<{
+      action: string;
+      note: string;
+      admin_id: string;
+      created_at: Date;
+    }>(
+      `SELECT action, note, admin_id, created_at FROM moderation_events
+       WHERE shop_id = $1 AND action IN ('SUSPENDED', 'CORRECTIONS_REJECTED', 'CORRECTIONS_APPROVED')
+       ORDER BY created_at DESC LIMIT 3`,
+      [shopId],
+    );
+    expect(events.map((event) => event.action)).toEqual([
+      "CORRECTIONS_APPROVED",
+      "CORRECTIONS_REJECTED",
+      "SUSPENDED",
+    ]);
+    expect(events.map((event) => event.note)).toEqual([
+      "The updated map pin matches the address.",
+      "Use the pickup entrance number.",
+      "Correct the address and map pin.",
+    ]);
+    expect(
+      events.every(
+        (event) => event.admin_id && event.created_at instanceof Date,
+      ),
+    ).toBe(true);
+  } finally {
+    await Promise.all([
+      buyer.close(),
+      admin.close(),
+      seller.close(),
+      pool.end(),
+    ]);
+  }
+});
+
+test("listing form restricts product types and enforces expiry on the server", async ({
+  page,
+}) => {
+  await login(page, "seller@redeal.test");
+  await page.goto("/seller/products/new");
+  const product = `Household clearance ${Date.now()}`;
+  await page.getByLabel("Product name").fill(product);
+  await page
+    .getByRole("combobox", { name: /^Category/ })
+    .selectOption("Bakery");
+  const type = page.getByRole("combobox", { name: /^Product type/ });
+  await expect(type).toHaveValue("FOOD");
+  await expect(type.locator('option[value="GOODS"]')).toHaveCount(0);
+  await page.getByLabel("Original price (MMK)").fill("10000");
+  await page.getByLabel("Discounted price (MMK)").fill("6500");
+  await page.getByLabel("Available quantity").fill("3");
+  await page
+    .getByLabel("Product photo")
+    .setInputFiles("public/demo/produce.jpg");
+  await page.getByRole("button", { name: "Create listing" }).click();
+  await expect(page.locator("main").getByRole("alert")).toHaveText(
+    "Food requires an expiry date and time.",
+  );
+  await page
+    .getByLabel("Expiry date and time (Yangon)")
+    .fill("2020-01-01T12:00");
+  await page.getByRole("button", { name: "Create listing" }).click();
+  await expect(page.locator("main").getByRole("alert")).toHaveText(
+    "The expiry date and time must be in the future.",
+  );
+  await page
+    .getByRole("combobox", { name: /^Category/ })
+    .selectOption("Household goods");
+  await expect(type).toHaveValue("GOODS");
+  await expect(type.locator('option[value="FOOD"]')).toHaveCount(0);
+  await page.getByLabel("Expiry date and time (Yangon)").fill("");
+  await page.getByRole("button", { name: "Create listing" }).click();
+  const row = page.getByRole("row").filter({ hasText: product });
+  await expect(row).toBeVisible();
+  const edit = (await row
+    .getByRole("link", { name: "Edit" })
+    .getAttribute("href"))!;
+  await page.goto(edit.replace("/seller", "").replace("/edit", ""));
+  await expect(page.getByRole("heading", { name: product })).toBeVisible();
+  await expect(page.locator("time")).toHaveCount(0);
+});
+
+test("a quarantined legacy listing stays unavailable until the seller corrects it", async ({
+  page,
+}) => {
+  const name = `Legacy bakery fixture ${Date.now()}`;
+  const pool = new Pool({ connectionString: testDatabase() });
+  try {
+    const {
+      rows: [fixture],
+    } = await pool.query<{ id: string }>(
+      `
+      INSERT INTO products (shop_id, name, description, category, type, photo,
+        original_price, discounted_price, quantity, needs_classification_correction)
+      VALUES ($1, $2, 'Legacy classification regression', 'Bakery', 'GOODS',
+        '/demo/bread.jpg', 10000, 7000, 3, true)
+      RETURNING id`,
+      ["20000000-0000-4000-8001-000000000001", name],
+    );
+    const productPath = `/products/${fixture.id}`;
+    await unavailable(page, productPath);
+    await login(page, "seller@redeal.test");
+    await page.goto(`/seller${productPath}/edit`);
+    await expect(
+      page.getByRole("combobox", { name: /^Product type/ }),
+    ).toHaveValue("FOOD");
+    await page
+      .getByLabel("Expiry date and time (Yangon)")
+      .fill(toYangonInput(new Date(Date.now() + 86_400_000)));
+    await page.getByRole("button", { name: "Save listing" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Manage products" }),
+    ).toBeVisible();
+    await page.goto(productPath);
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(page.locator("time")).toHaveCount(1);
+  } finally {
+    await pool.end();
+  }
 });

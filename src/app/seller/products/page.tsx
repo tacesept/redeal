@@ -55,6 +55,9 @@ export default async function ManageProducts() {
                   <td>
                     <div className="inline">
                       <Badge value={product.status} />
+                      {product.needsClassificationCorrection && (
+                        <Badge value="NEEDS_CORRECTION" />
+                      )}
                       {product.status !== "REMOVED" && product.expired && (
                         <Badge value="EXPIRED" />
                       )}
@@ -71,6 +74,7 @@ export default async function ManageProducts() {
                             action={changeListing.bind(
                               null,
                               product.id,
+                              product.updatedAt.getTime(),
                               "sold-out",
                             )}
                             label="Mark sold out"
@@ -81,6 +85,7 @@ export default async function ManageProducts() {
                           action={changeListing.bind(
                             null,
                             product.id,
+                            product.updatedAt.getTime(),
                             "remove",
                           )}
                           label="Remove"

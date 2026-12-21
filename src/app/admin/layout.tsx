@@ -14,6 +14,7 @@ export default async function AdminLayout({
         ["/admin/shops", "Shops"],
         ["/admin/reports", "Reports"],
         ["/admin/products", "Products"],
+        ["/admin/photos", "Photos"],
         ["/admin/users", "Users"],
       ]}
     >

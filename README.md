@@ -91,9 +91,28 @@ The command uses Better Auth’s password hashing and inserts the user and crede
 - `src/db/schema.ts` and `drizzle/` contain the PostgreSQL schema and versioned migrations. The same node-postgres driver connects to local PostgreSQL and pooled Neon.
 - `src/lib/marketplace.ts` implements the shared listing visibility rule. PostgreSQL checks the expiry cutoff on every public query. Prices are whole MMK and timestamps use timezone-aware PostgreSQL columns. Date fields use Asia/Yangon.
 - Shops use a supported subset of Yangon city townships. Coordinate ranges catch out-of-city pins, while admin review checks the pin against the address and township. Reviewed status means the shop details were reviewed. [MIMU Yangon township maps and Pcodes](https://themimu.info/states_regions/yangon)
-- One seller owns one shop. Changes to shop identity, phone, or location require reapproval. On reapproval or restoration, products that still meet visibility rules become available again. Product moderation and removal preserve records, and admin decisions are recorded.
-- The storage module validates and decodes uploaded JPEG, PNG, or WebP images, strips image metadata when converting to WebP, and stores a generated reference. Local mode stores files in `.uploads/`. Blob mode uses a public photo store. Photo URLs may continue to work if someone already knows the URL after a listing is hidden. Keep uploads limited to shop and product photos.
+- One seller owns one shop. Changes to shop identity, phone, or location require reapproval. Suspended sellers submit corrections from Shop settings. The shop stays suspended while an admin reviews the submitted revision. On reapproval or restoration, products that still meet visibility rules become available again. Product moderation and removal preserve records, and admin decisions are recorded.
+- The storage module validates and decodes uploaded JPEG, PNG, or WebP images, strips image metadata when converting to WebP, and stores a generated reference. Local mode stores files in `.uploads/`. New Blob uploads use private storage. App photo routes check current publication eligibility for public views and session permissions for seller and admin views. Evidence photos have a separate admin-only route. Keep uploads limited to shop and product photos.
 - Reports are private to the buyer who filed them and admins. The database prevents duplicate pending reports, and buyers can submit up to five reports per hour. Better Auth uses PostgreSQL-backed rate limits with Vercel’s forwarded IP header in production and a shared per-route bucket when running directly on localhost.
+
+The shop-correction migration requires re-verification for existing suspended shops because their previous suspension policy was unrecorded. It flags inconsistent legacy product classifications for correction without changing their type, expiry, or listing status. Sellers can correct flagged listings in Manage products once their shop is approved.
+
+## Publication, report evidence, and photo retention
+
+Apply `pnpm db:migrate` before starting the updated app. The Batch 2 migration adds publication timestamps, optional report snapshots, and photo file records. It leaves old timestamps and report snapshots empty. Publications are recorded on qualifying changes and when eligible legacy records are served. Legacy records that were already unavailable and have no recorded publication cannot accept new reports. Reviewers see an explicit missing-snapshot message on older reports.
+
+Admins can withdraw a photo from app routes without deleting it. **Admin → Photos** offers deliberate removal for unreferenced managed uploads. Active and inactive listings, shop profiles, staged corrections, and report snapshots all prevent deletion. The app retains snapshots for resolved and dismissed reports too. It performs no historical purge. The retention period for archived evidence remains a policy decision.
+
+Existing public Blob objects stay in their original store. The app can proxy the known legacy photo format, but public Blob URLs already shared outside the app remain accessible independently of app withdrawal. Old browsers may also retain previously cached local bytes. A separate migration would inventory legacy references, copy approved assets to private Blob, verify the copies and evidence links, update references, and only then consider individually approved deletion of public originals. Existing files and objects have not been moved by the SQL migration. [Vercel Blob access controls](https://vercel.com/docs/vercel-blob/security), [Vercel private storage and caching](https://vercel.com/docs/vercel-blob/private-storage)
+
+To run the browser suite against a production build, first configure the dedicated local test database as described above. For example, in Bash:
+
+```sh
+DATABASE_URL="$E2E_DATABASE_URL" REDEAL_DIST_DIR=.next-e2e pnpm build
+E2E_PRODUCTION=1 pnpm test:e2e
+```
+
+Playwright stores uploads under `.uploads/e2e`. The production build needs the same Node.js version as development.
 
 ## Installed versions
 
@@ -116,7 +135,7 @@ Dependencies are pinned in `package.json` and resolved in `pnpm-lock.yaml`. Type
 
 1. Create a Neon PostgreSQL 18 project. Copy its pooled connection string for web traffic and direct connection string for administrative commands. Preserve the SSL options supplied by Neon. [Neon PostgreSQL support](https://neon.com/docs/reference/compatibility), [Neon connection pooling](https://neon.com/docs/connect/connection-pooling)
 2. In Vercel, import the Git repository with the Next.js preset. Select Node.js **26.x** in Project Settings. Set `ENABLE_EXPERIMENTAL_COREPACK=1` for the Vercel environments so the install uses the pinned pnpm 12.4.2 release. The build logs should show that pnpm version. [Vercel Node.js versions](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions), [Vercel package manager configuration](https://vercel.com/docs/package-managers)
-3. Create a public Vercel Blob store and connect it to the project. Copy its read/write token to Vercel if the integration does not set it. Use a separate Blob store, Neon project or branch, and secrets for Preview. Configure a stable HTTPS preview URL if you plan to test authentication there. [Vercel Blob documentation](https://vercel.com/docs/vercel-blob)
+3. Create a **private** Vercel Blob store and connect it to the project. Copy its read/write token to Vercel if the integration does not set it. Use a separate Blob store, Neon project or branch, and secrets for Preview. Configure a stable HTTPS preview URL if you plan to test authentication there. [Vercel Blob documentation](https://vercel.com/docs/vercel-blob)
 4. Configure the Vercel environments.
 
    | Variable                | Value                                                           |

@@ -1,14 +1,21 @@
+import { photoPath } from "@/lib/photo-path";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { desc, eq, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { ActionForm } from "@/components/action-form";
 import { HideProductForm } from "@/components/admin";
 import { Badge, Field, PageHeading, Photo } from "@/components/ui";
 import { db } from "@/db";
-import { products, reports, shops, user } from "@/db/schema";
+import { products, reports, shops, user, moderationEvents } from "@/db/schema";
 import { requireViewer } from "@/lib/permissions";
-import { formatMMK, formatYangon } from "@/lib/utils";
+import { formatYangon } from "@/lib/utils";
+import {
+  EvidenceDetails,
+  ModerationHistory,
+  WithdrawPhotoForm,
+} from "@/components/admin-evidence";
+import { productEvidence, shopEvidence } from "@/lib/report-evidence";
 import { uuid } from "@/lib/validation";
 import { reviewReport } from "../../actions";
 
@@ -38,13 +45,36 @@ export default async function ReportReview({
     .limit(1);
   if (!row) notFound();
   const { product, shop, report } = row;
+  const [productShop] = product
+    ? await db.select().from(shops).where(eq(shops.id, product.shopId)).limit(1)
+    : [];
+  const current =
+    product && productShop
+      ? productEvidence(product, productShop)
+      : shop
+        ? shopEvidence(shop)
+        : null;
+  const history = current
+    ? await db
+        .select()
+        .from(moderationEvents)
+        .where(
+          or(
+            product ? eq(moderationEvents.productId, product.id) : undefined,
+            shop || productShop
+              ? eq(moderationEvents.shopId, (shop ?? productShop).id)
+              : undefined,
+          ),
+        )
+        .orderBy(desc(moderationEvents.createdAt))
+    : [];
   return (
     <div className="stack">
       <Link href="/admin/reports" className="text-link">
         Back to reports
       </Link>
       <PageHeading
-        title={product?.name ?? shop?.name ?? "Report"}
+        title={report.targetSnapshot?.name ?? current?.name ?? "Report"}
         description={`${report.targetType.toLowerCase()} report`}
       >
         <Badge value={report.status} />
@@ -83,36 +113,60 @@ export default async function ReportReview({
           </div>
         )}
       </dl>
-      {product && (
-        <section className="panel stack">
-          <div className="inline">
-            <h2>Reported listing</h2>
-            <Badge value={product.status} />
-          </div>
+      <section
+        className="panel stack"
+        aria-label="Information captured at submission"
+      >
+        <h2>Information captured at submission</h2>
+        {report.targetSnapshot ? (
+          <>
+            <EvidenceDetails evidence={report.targetSnapshot} />
+            <Photo
+              src={photoPath("report", report.id)}
+              alt="Photo captured with report"
+              className="form-photo"
+            />
+            <WithdrawPhotoForm reference={report.targetSnapshot.photo} />
+          </>
+        ) : (
+          <p className="muted">
+            The original snapshot is unavailable for this report.
+          </p>
+        )}
+      </section>
+      {current && (
+        <section
+          className="panel stack"
+          aria-label="Current target information"
+        >
+          <h2>Current target information</h2>
+          <EvidenceDetails evidence={current} />
           <Photo
-            src={product.photo}
-            alt={product.name}
+            src={photoPath(product ? "product" : "shop", current.id, true)}
+            alt="Current target photo"
             className="form-photo"
           />
-          {product.description && <p>{product.description}</p>}
-          <p>
-            {formatMMK(product.discountedPrice)} · {product.quantity} available
-          </p>
-          {product.expiresAt && (
-            <p>Expires {formatYangon(product.expiresAt)} Yangon time</p>
+          <WithdrawPhotoForm reference={current.photo} />
+          {product && (
+            <>
+              <Link
+                href={`/admin/shops/${product.shopId}`}
+                className="text-link"
+              >
+                Review the listing’s shop
+              </Link>
+              {product.status !== "HIDDEN" && product.status !== "REMOVED" && (
+                <HideProductForm id={product.id} name={product.name} />
+              )}
+            </>
           )}
-          <Link href={`/admin/shops/${product.shopId}`} className="text-link">
-            Review the listing’s shop
-          </Link>
-          {product.status !== "HIDDEN" && product.status !== "REMOVED" && (
-            <HideProductForm id={product.id} name={product.name} />
+          {shop && (
+            <Link href={`/admin/shops/${shop.id}`} className="button secondary">
+              Review reported shop
+            </Link>
           )}
+          <ModerationHistory events={history} />
         </section>
-      )}
-      {shop && (
-        <Link href={`/admin/shops/${shop.id}`} className="button secondary">
-          Review reported shop
-        </Link>
       )}
       {report.status === "PENDING" && (
         <section className="panel stack">

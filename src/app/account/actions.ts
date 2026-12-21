@@ -1,11 +1,16 @@
 "use server";
 
-import { and, eq, count, sql } from "drizzle-orm";
+import { and, eq, count, isNotNull, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { products, reports, shops, user } from "@/db/schema";
 import { type ActionState, invalidInput } from "@/lib/action-state";
 import { approvedShop, publicListing } from "@/lib/marketplace";
+import {
+  productEvidence,
+  shopEvidence,
+  type ReportEvidence,
+} from "@/lib/report-evidence";
 import { requireViewer } from "@/lib/permissions";
 import { name, reportInput, uuid } from "@/lib/validation";
 
@@ -63,27 +68,54 @@ export async function submitReport(
           error: "You can submit up to five reports per hour. Try again later.",
         };
 
-      const targets =
-        type === "PRODUCT"
-          ? await tx
-              .select({ id: products.id })
-              .from(products)
-              .innerJoin(shops, eq(products.shopId, shops.id))
-              .where(and(publicListing, eq(products.id, id)))
-              .limit(1)
-          : await tx
-              .select({ id: shops.id })
-              .from(shops)
-              .where(and(approvedShop, eq(shops.id, id)))
-              .limit(1);
-
-      if (!targets.length)
-        return { error: "This listing or shop is no longer available." };
+      let targetSnapshot: ReportEvidence | undefined;
+      if (type === "PRODUCT") {
+        // Match the shop-then-product lock order used by seller mutations.
+        const [reference] = await tx
+          .select({ shopId: products.shopId })
+          .from(products)
+          .where(eq(products.id, id));
+        if (reference) {
+          await tx
+            .select({ id: shops.id })
+            .from(shops)
+            .where(eq(shops.id, reference.shopId))
+            .for("share");
+          const [target] = await tx
+            .select({ product: products, shop: shops })
+            .from(products)
+            .innerJoin(shops, eq(products.shopId, shops.id))
+            .where(
+              and(
+                eq(products.id, id),
+                or(publicListing, isNotNull(products.firstPublishedAt)),
+              ),
+            )
+            .for("share", { of: products });
+          if (target)
+            targetSnapshot = productEvidence(target.product, target.shop);
+        }
+      } else {
+        const [target] = await tx
+          .select()
+          .from(shops)
+          .where(
+            and(
+              eq(shops.id, id),
+              or(approvedShop, isNotNull(shops.firstPublishedAt)),
+            ),
+          )
+          .for("share");
+        if (target) targetSnapshot = shopEvidence(target);
+      }
+      if (!targetSnapshot)
+        return { error: "This target is unavailable for reporting." };
       const inserted = await tx
         .insert(reports)
         .values({
           ...input.data,
           reporterId: viewer.id,
+          targetSnapshot,
           targetType: type,
           productId: type === "PRODUCT" ? id : null,
           shopId: type === "SHOP" ? id : null,

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { Field } from "./ui";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -10,6 +10,8 @@ import {
   name as nameRule,
   password as passwordRule,
 } from "@/lib/validation";
+
+const subscribe = () => () => {};
 
 export function AuthForm({
   signup = false,
@@ -19,12 +21,18 @@ export function AuthForm({
   seller?: boolean;
 }) {
   const router = useRouter();
+  // Keep native credential controls disabled until the client can handle submission.
+  const ready = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (!ready || pending) return;
     setError("");
     const form = new FormData(event.currentTarget);
     const email = emailRule.safeParse(
@@ -73,48 +81,53 @@ export function AuthForm({
   }
 
   return (
-    <form onSubmit={submit} className="form-stack">
-      {signup && (
-        <Field label={seller ? "Owner name" : "Full name"}>
+    <form method="post" onSubmit={submit} className="form-stack">
+      <fieldset className="form-stack" disabled={!ready}>
+        {signup && (
+          <Field label={seller ? "Owner name" : "Full name"}>
+            <input
+              name="name"
+              autoComplete="name"
+              required
+              minLength={2}
+              maxLength={100}
+            />
+          </Field>
+        )}
+        <Field label="Email">
           <input
-            name="name"
-            autoComplete="name"
+            name="email"
+            type="email"
+            autoComplete="email"
+            maxLength={254}
             required
-            minLength={2}
-            maxLength={100}
           />
         </Field>
-      )}
-      <Field label="Email">
-        <input
-          name="email"
-          type="email"
-          autoComplete="email"
-          maxLength={254}
-          required
-        />
-      </Field>
-      <Field
-        label="Password"
-        help={signup ? "Use at least 12 characters." : undefined}
-      >
-        <input
-          name="password"
-          type="password"
-          autoComplete={signup ? "new-password" : "current-password"}
-          minLength={signup ? 12 : undefined}
-          maxLength={128}
-          required
-        />
-      </Field>
-      {error && (
-        <p role="alert" className="notice error">
-          {error}
-        </p>
-      )}
-      <button className="button" disabled={pending}>
-        {pending ? "Please wait…" : signup ? "Create account" : "Sign in"}
-      </button>
+        <Field
+          label="Password"
+          help={signup ? "Use at least 12 characters." : undefined}
+        >
+          <input
+            name="password"
+            type="password"
+            autoComplete={signup ? "new-password" : "current-password"}
+            minLength={signup ? 12 : undefined}
+            maxLength={128}
+            required
+          />
+        </Field>
+        {error && (
+          <p role="alert" className="notice error">
+            {error}
+          </p>
+        )}
+        <button className="button" type="submit" disabled={pending}>
+          {pending ? "Please wait…" : signup ? "Create account" : "Sign in"}
+        </button>
+      </fieldset>
+      <noscript>
+        <p className="notice">Enable JavaScript to use this form.</p>
+      </noscript>
       <p className="muted">
         {signup ? (
           <>

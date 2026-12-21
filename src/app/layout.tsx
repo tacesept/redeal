@@ -1,3 +1,4 @@
+import { PublicAvailabilityEvents } from "@/components/public-availability";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight, Leaf, MapPin } from "lucide-react";
@@ -23,19 +24,22 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body>
+        <PublicAvailabilityEvents />
         <a href="#main-content" className="skip-link">
           Skip to content
         </a>
         <header className="site-header">
           <div className="container header-inner">
-            <Link href="/" className="brand">
+            <Link prefetch={false} href="/" className="brand">
               <span className="brand-icon">
                 <Leaf size={19} aria-hidden />
               </span>
               {appName}
             </Link>
             <nav aria-label="Main navigation" className="main-nav">
-              <Link href="/">Marketplace</Link>
+              <Link prefetch={false} href="/">
+                Marketplace
+              </Link>
               {viewer ? (
                 <>
                   <Link
@@ -71,7 +75,7 @@ export default async function RootLayout({
         <main id="main-content">{children}</main>
         <footer className="site-footer">
           <div className="container footer-inner">
-            <Link href="/" className="brand">
+            <Link prefetch={false} href="/" className="brand">
               <span className="brand-icon">
                 <Leaf size={17} aria-hidden />
               </span>
@@ -81,7 +85,9 @@ export default async function RootLayout({
               <MapPin size={16} aria-hidden /> Yangon, Myanmar
             </span>
             {viewer ? (
-              <Link href="/">Browse deals</Link>
+              <Link prefetch={false} href="/">
+                Browse deals
+              </Link>
             ) : (
               <Link href="/register?role=seller">
                 List your shop <ArrowUpRight size={15} aria-hidden />

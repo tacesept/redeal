@@ -1,12 +1,13 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
 import { moderationEvents, products, reports, shops } from "@/db/schema";
 import { shopStatuses } from "@/data/options";
 import { type ActionState, invalidInput } from "@/lib/action-state";
+import { eligibleProduct } from "@/lib/marketplace";
 import { canReviewShop } from "@/lib/moderation";
 import { requireViewer } from "@/lib/permissions";
 import { moderationNote, uuid } from "@/lib/validation";
@@ -37,7 +38,7 @@ export async function reviewShop(
       if (
         !shop ||
         shop.updatedAt.getTime() !== version ||
-        !canReviewShop(shop.status, status)
+        !canReviewShop(shop, status)
       )
         return false;
       const now = new Date();
@@ -45,12 +46,29 @@ export async function reviewShop(
         .update(shops)
         .set({
           status,
+          ...(status === "APPROVED" && {
+            firstPublishedAt: sql`coalesce(${shops.firstPublishedAt}, now())`,
+          }),
           reason: status === "REJECTED" || status === "SUSPENDED" ? note : null,
+          requiresCorrections:
+            status === "SUSPENDED" && form.get("requireCorrections") === "on",
+          correctionResponse: null,
           reviewedBy: admin.id,
           reviewedAt: now,
           updatedAt: now,
         })
         .where(eq(shops.id, id));
+      if (status === "APPROVED")
+        await tx
+          .update(products)
+          .set({ firstPublishedAt: now })
+          .where(
+            and(
+              eq(products.shopId, id),
+              eligibleProduct,
+              isNull(products.firstPublishedAt),
+            ),
+          );
       await tx
         .insert(moderationEvents)
         .values({ shopId: id, adminId: admin.id, action: status, note });
@@ -68,6 +86,111 @@ export async function reviewShop(
   revalidatePath("/admin/shops");
   revalidatePath(`/admin/shops/${id}`);
   return { success: "Shop decision saved." };
+}
+
+export async function reviewShopCorrection(
+  id: string,
+  revision: string,
+  _state: ActionState,
+  form: FormData,
+): Promise<ActionState> {
+  const admin = await requireViewer("ADMIN");
+  const input = z
+    .object({
+      id: uuid,
+      revision: uuid,
+      decision: z.enum(["APPROVED", "REJECTED"]),
+      note: moderationNote,
+    })
+    .safeParse({
+      id,
+      revision,
+      decision: form.get("status"),
+      note: form.get("note"),
+    });
+  if (!input.success) return invalidInput(input.error);
+
+  const { decision, note } = input.data;
+  if (decision === "REJECTED" && !note)
+    return { error: "Enter a reason for rejecting the corrections." };
+
+  try {
+    const reviewed = await db.transaction(async (tx) => {
+      const [shop] = await tx
+        .select()
+        .from(shops)
+        .where(eq(shops.id, id))
+        .for("update");
+      if (
+        shop?.status !== "SUSPENDED" ||
+        shop.correctionStatus !== "AWAITING_REVIEW" ||
+        shop.correctionRevision !== revision ||
+        !shop.proposedCorrection
+      )
+        return false;
+
+      const now = new Date();
+      await tx
+        .update(shops)
+        .set({
+          ...(decision === "APPROVED"
+            ? {
+                ...shop.proposedCorrection.details,
+                status: "APPROVED",
+                firstPublishedAt: sql`coalesce(${shops.firstPublishedAt}, now())`,
+                reason: null,
+                reviewedBy: admin.id,
+                reviewedAt: now,
+                requiresCorrections: false,
+                correctionStatus: null,
+                correctionRevision: null,
+                proposedCorrection: null,
+              }
+            : { correctionStatus: "REJECTED" }),
+          correctionResponse: note,
+          updatedAt: now,
+        })
+        .where(eq(shops.id, id));
+
+      if (decision === "APPROVED")
+        await tx
+          .update(products)
+          .set({ firstPublishedAt: now })
+          .where(
+            and(
+              eq(products.shopId, id),
+              eligibleProduct,
+              isNull(products.firstPublishedAt),
+            ),
+          );
+      await tx.insert(moderationEvents).values({
+        shopId: id,
+        adminId: admin.id,
+        action:
+          decision === "APPROVED"
+            ? "CORRECTIONS_APPROVED"
+            : "CORRECTIONS_REJECTED",
+        note,
+      });
+      return true;
+    });
+    if (!reviewed)
+      return {
+        error:
+          "The request changed. Reload to review the latest submitted corrections.",
+      };
+  } catch {
+    return { error: "Could not save the correction decision. Try again." };
+  }
+
+  revalidatePath("/admin/shops");
+  revalidatePath(`/admin/shops/${id}`);
+  return {
+    success:
+      decision === "APPROVED"
+        ? "Corrections approved. Shop restored."
+        : "Corrections rejected. Shop remains suspended.",
+  };
 }
 
 export async function reviewReport(
@@ -121,7 +244,10 @@ export async function hideProduct(
     const changed = await db.transaction(async (tx) => {
       const updated = await tx
         .update(products)
-        .set({ status: "HIDDEN", updatedAt: new Date() })
+        .set({
+          status: "HIDDEN",
+          updatedAt: sql`greatest(clock_timestamp(), ${products.updatedAt} + interval '1 millisecond')`,
+        })
         .where(
           and(
             eq(products.id, id),

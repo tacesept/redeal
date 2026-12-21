@@ -1,16 +1,17 @@
 "use server";
 
-import { eq, and } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { eq, and, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { products, shops } from "@/db/schema";
+import { photoFiles, products, shops } from "@/db/schema";
 import { type ActionState, invalidInput } from "@/lib/action-state";
 import { requireViewer } from "@/lib/permissions";
 import { sellerProduct, sellerShop } from "@/lib/seller";
 import { ImageInputError, prepareImage } from "@/lib/storage/image";
 import { discardNewImage, storeImage } from "@/lib/storage";
-import { productInput, shopInput } from "@/lib/validation";
+import { moderationNote, productInput, shopInput } from "@/lib/validation";
 
 class ListingError extends Error {}
 
@@ -24,10 +25,10 @@ export async function saveShop(
   if (!input.success) return invalidInput(input.error);
 
   const current = await sellerShop(viewer.id);
-  if (current?.status === "SUSPENDED")
-    return {
-      error: "This shop is suspended. An administrator must restore it.",
-    };
+  const explanation = moderationNote.safeParse(
+    form.get("correctionExplanation") ?? "",
+  );
+  if (!explanation.success) return invalidInput(explanation.error);
   let photo: string | undefined;
   try {
     const image = await prepareImage(form.get("photo"));
@@ -35,6 +36,8 @@ export async function saveShop(
     if (image) photo = await storeImage(image);
 
     await db.transaction(async (tx) => {
+      if (photo)
+        await tx.insert(photoFiles).values({ reference: photo, managed: true });
       const [shop] = await tx
         .select()
         .from(shops)
@@ -56,8 +59,26 @@ export async function saveShop(
           throw new ListingError("A shop already exists for this account.");
         return;
       }
-      if (shop.status === "SUSPENDED")
-        throw new ListingError("An administrator must restore this shop.");
+      if (shop.status === "SUSPENDED") {
+        await tx
+          .update(shops)
+          .set({
+            correctionStatus: "AWAITING_REVIEW",
+            correctionRevision: randomUUID(),
+            proposedCorrection: {
+              details: {
+                ...input.data,
+                photo:
+                  photo ?? shop.proposedCorrection?.details.photo ?? shop.photo,
+              },
+              explanation: explanation.data,
+            },
+            correctionResponse: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(shops.id, shop.id));
+        return;
+      }
       const identityChanged = (
         [
           "name",
@@ -84,6 +105,7 @@ export async function saveShop(
             reason: null,
             reviewedBy: null,
             reviewedAt: null,
+            correctionResponse: null,
           }),
         })
         .where(eq(shops.id, shop.id));
@@ -124,6 +146,8 @@ export async function saveProduct(
     if (image) photo = await storeImage(image);
 
     await db.transaction(async (tx) => {
+      if (photo)
+        await tx.insert(photoFiles).values({ reference: photo, managed: true });
       const [lockedShop] = await tx
         .select()
         .from(shops)
@@ -131,6 +155,20 @@ export async function saveProduct(
         .for("update");
       if (lockedShop?.status !== "APPROVED")
         throw new ListingError("Your shop is awaiting approval.");
+      let product: typeof products.$inferSelect | undefined;
+      if (id) {
+        [product] = await tx
+          .select()
+          .from(products)
+          .where(and(eq(products.id, id), eq(products.shopId, shop.id)))
+          .for("update");
+        if (!product || product.status === "REMOVED")
+          throw new ListingError("This listing is no longer editable.");
+        if (product.updatedAt.getTime() !== version)
+          throw new ListingError(
+            "This listing changed. Reload the page and try again.",
+          );
+      }
       if (
         input.data.expiresAt &&
         input.data.expiresAt.getTime() <= Date.now()
@@ -140,31 +178,31 @@ export async function saveProduct(
         );
       }
       const status = input.data.quantity === 0 ? "SOLD_OUT" : "ACTIVE";
-      if (!id) {
+      if (!product) {
         if (!photo) throw new ListingError("Add a product photo.");
-        await tx
-          .insert(products)
-          .values({ ...input.data, shopId: shop.id, photo, status });
+        await tx.insert(products).values({
+          ...input.data,
+          shopId: shop.id,
+          photo,
+          status,
+          firstPublishedAt: status === "ACTIVE" ? new Date() : null,
+        });
         return;
       }
-      const [product] = await tx
-        .select()
-        .from(products)
-        .where(and(eq(products.id, id), eq(products.shopId, shop.id)))
-        .for("update");
-      if (!product || product.status === "REMOVED")
-        throw new ListingError("This listing is no longer editable.");
-      if (product.updatedAt.getTime() !== version)
-        throw new ListingError(
-          "This listing changed. Reload the page and try again.",
-        );
       await tx
         .update(products)
         .set({
           ...input.data,
           photo: photo ?? product.photo,
           status: product.status === "HIDDEN" ? "HIDDEN" : status,
-          updatedAt: new Date(),
+          needsClassificationCorrection: false,
+          ...(status === "ACTIVE" &&
+            product.status !== "HIDDEN" && {
+              firstPublishedAt: sql`coalesce(${products.firstPublishedAt}, now())`,
+            }),
+          updatedAt: new Date(
+            Math.max(Date.now(), product.updatedAt.getTime() + 1),
+          ),
         })
         .where(eq(products.id, product.id));
     });
@@ -183,6 +221,7 @@ export async function saveProduct(
 
 export async function changeListing(
   id: string,
+  version: number,
   change: "sold-out" | "remove",
   _state: ActionState,
 ): Promise<ActionState> {
@@ -209,6 +248,10 @@ export async function changeListing(
         .for("update");
       if (!product || product.status === "REMOVED")
         throw new ListingError("This listing has already been removed.");
+      if (product.updatedAt.getTime() !== version)
+        throw new ListingError(
+          "This product was updated elsewhere. Refresh the page and try again.",
+        );
       await tx
         .update(products)
         .set({
@@ -218,7 +261,7 @@ export async function changeListing(
                 quantity: 0,
                 status: product.status === "HIDDEN" ? "HIDDEN" : "SOLD_OUT",
               }),
-          updatedAt: new Date(),
+          updatedAt: new Date(Math.max(Date.now(), version + 1)),
         })
         .where(eq(products.id, id));
     });

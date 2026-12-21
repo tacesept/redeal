@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { Pool } from "pg";
-import { testDatabase } from "./test-database";
+import { clearTestAuthLimits, testDatabase } from "./test-database";
 
 export default async function setup() {
   const connectionString = testDatabase();
@@ -17,10 +16,5 @@ export default async function setup() {
       stdio: "inherit",
     });
   }
-  const pool = new Pool({ connectionString });
-  try {
-    await pool.query("delete from auth_rate_limits");
-  } finally {
-    await pool.end();
-  }
+  await clearTestAuthLimits();
 }

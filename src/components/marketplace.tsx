@@ -1,3 +1,4 @@
+import { photoPath } from "@/lib/photo-path";
 import Link from "next/link";
 import {
   ArrowDownRight,
@@ -48,12 +49,13 @@ export function ProductCard({
   return (
     <article className="deal-card">
       <Link
+        prefetch={false}
         href={`/products/${product.id}`}
         className="deal-link"
         aria-label={product.name}
       >
         <div className="deal-image">
-          <Photo src={product.photo} alt={product.name} />
+          <Photo src={photoPath("product", product.id)} alt={product.name} />
           <Discount product={product} />
         </div>
         <div className="deal-body">

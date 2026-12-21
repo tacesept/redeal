@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   productCategories,
   productTypes,
+  productTypeByCategory,
   reportReasons,
   shopCategories,
 } from "../../data/options";
@@ -63,6 +64,8 @@ const integer = (min: number, max: number) =>
     .transform(Number)
     .pipe(z.number().int().min(min).max(max));
 
+export type ShopDetails = z.output<typeof shopInput> & { photo: string };
+
 export const productInput = z
   .object({
     name,
@@ -84,6 +87,14 @@ export const productInput = z
     }),
   })
   .superRefine((value, ctx) => {
+    const requiredType = productTypeByCategory[value.category];
+    if (requiredType && value.type !== requiredType) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["type"],
+        message: `${value.category} requires the ${requiredType === "FOOD" ? "Food" : "Goods"} product type.`,
+      });
+    }
     if (value.discountedPrice >= value.originalPrice) {
       ctx.addIssue({
         code: "custom",

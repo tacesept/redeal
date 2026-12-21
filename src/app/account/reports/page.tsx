@@ -1,7 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { Badge, Empty, PageHeading } from "@/components/ui";
 import { db } from "@/db";
-import { products, reports, shops } from "@/db/schema";
+import { reports } from "@/db/schema";
 import { requireViewer } from "@/lib/permissions";
 import { formatYangon } from "@/lib/utils";
 
@@ -10,16 +10,14 @@ export default async function MyReports() {
   const rows = await db
     .select({
       id: reports.id,
-      product: products.name,
-      shop: shops.name,
+      target: reports.targetSnapshot,
+      type: reports.targetType,
       reason: reports.reason,
       status: reports.status,
       created: reports.createdAt,
       note: reports.resolutionNote,
     })
     .from(reports)
-    .leftJoin(products, eq(reports.productId, products.id))
-    .leftJoin(shops, eq(reports.shopId, shops.id))
     .where(eq(reports.reporterId, viewer.id))
     .orderBy(desc(reports.createdAt));
   return (
@@ -42,7 +40,12 @@ export default async function MyReports() {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td>{row.product ?? row.shop}</td>
+                  <td>
+                    {row.target?.name ??
+                      (row.type === "PRODUCT"
+                        ? "Product report"
+                        : "Shop report")}
+                  </td>
                   <td>{row.reason}</td>
                   <td>{formatYangon(row.created)}</td>
                   <td>

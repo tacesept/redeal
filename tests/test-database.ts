@@ -1,3 +1,5 @@
+import { Pool } from "pg";
+
 export function testDatabase() {
   const value = process.env.E2E_DATABASE_URL;
   if (!value)
@@ -14,4 +16,14 @@ export function testDatabase() {
     );
   }
   return value;
+}
+
+export async function clearTestAuthLimits() {
+  // Each browser suite shares a localhost IP. Reset only its dedicated fixture counters.
+  const pool = new Pool({ connectionString: testDatabase() });
+  try {
+    await pool.query("delete from auth_rate_limits");
+  } finally {
+    await pool.end();
+  }
 }

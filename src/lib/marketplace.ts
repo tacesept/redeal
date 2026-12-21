@@ -4,6 +4,7 @@ import {
   eq,
   gt,
   ilike,
+  inArray,
   isNull,
   or,
   sql,
@@ -17,12 +18,54 @@ import { townships } from "@/data/townships";
 import { uuid } from "./validation";
 
 export const approvedShop = eq(shops.status, "APPROVED");
-export const publicListing = and(
-  approvedShop,
+export const eligibleProduct = and(
   eq(products.status, "ACTIVE"),
+  eq(products.needsClassificationCorrection, false),
   gt(products.quantity, 0),
   or(isNull(products.expiresAt), gt(products.expiresAt, sql`now()`)),
 );
+
+export const publicListing = and(approvedShop, eligibleProduct);
+
+export async function recordPublicShops(rows: (typeof shops.$inferSelect)[]) {
+  const ids = [
+    ...new Set(
+      rows.filter((row) => !row.firstPublishedAt).map((row) => row.id),
+    ),
+  ];
+  if (ids.length)
+    await db
+      .update(shops)
+      .set({ firstPublishedAt: sql`now()` })
+      .where(and(inArray(shops.id, ids), isNull(shops.firstPublishedAt)));
+}
+
+export async function recordPublicListings(
+  rows: {
+    product: typeof products.$inferSelect;
+    shop: typeof shops.$inferSelect;
+  }[],
+) {
+  await recordPublicShops(rows.map(({ shop }) => shop));
+  const ids = rows
+    .filter(({ product }) => !product.firstPublishedAt)
+    .map(({ product }) => product.id);
+  if (ids.length)
+    await db
+      .update(products)
+      .set({ firstPublishedAt: sql`now()` })
+      .where(and(inArray(products.id, ids), isNull(products.firstPublishedAt)));
+}
+
+export async function wasPublic(type: "PRODUCT" | "SHOP", id: string) {
+  const table = type === "PRODUCT" ? products : shops;
+  const [target] = await db
+    .select({ firstPublishedAt: table.firstPublishedAt })
+    .from(table)
+    .where(eq(table.id, id))
+    .limit(1);
+  return Boolean(target?.firstPublishedAt);
+}
 
 export async function marketplace(
   filters: Record<string, string | string[] | undefined>,
@@ -44,8 +87,10 @@ export async function marketplace(
     category ? eq(products.category, category) : undefined,
   );
   const rows = await listings(where, pageSize + 1, offset);
+  const visible = rows.slice(0, pageSize);
+  await recordPublicListings(visible);
   return {
-    rows: rows.slice(0, pageSize),
+    rows: visible,
     q,
     township,
     category,

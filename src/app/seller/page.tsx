@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ShopCorrectionBadge } from "@/components/shop-correction-badge";
 import { Badge, Empty, PageHeading, Stats } from "@/components/ui";
 import { requireViewer } from "@/lib/permissions";
 import { sellerListings, sellerShop } from "@/lib/seller";
@@ -35,6 +36,7 @@ export default async function SellerDashboard() {
           <div className="inline">
             <h2>Shop verification</h2>
             <Badge value={shop.status} />
+            <ShopCorrectionBadge status={shop.correctionStatus} />
           </div>
           {shop.status === "PENDING" && (
             <p>
@@ -45,14 +47,32 @@ export default async function SellerDashboard() {
           {shop.status === "APPROVED" && (
             <p>An administrator reviewed your shop information.</p>
           )}
-          {shop.reason && <p>{shop.reason}</p>}
+          {shop.reason && (
+            <p>
+              {shop.status === "SUSPENDED" && (
+                <strong>Suspension reason </strong>
+              )}
+              {shop.reason}
+            </p>
+          )}
+          {shop.correctionResponse && (
+            <p>
+              <strong>Admin response </strong>
+              {shop.correctionResponse}
+            </p>
+          )}
           {shop.status === "REJECTED" && (
             <Link href="/seller/settings" className="text-link">
               Correct and resubmit your shop
             </Link>
           )}
           {shop.status === "SUSPENDED" && (
-            <p>Your listings are unavailable in the marketplace.</p>
+            <>
+              <p>Your listings are unavailable in the marketplace.</p>
+              <Link href="/seller/settings" className="text-link">
+                Review or correct shop information
+              </Link>
+            </>
           )}
         </section>
         <Stats
@@ -62,7 +82,10 @@ export default async function SellerDashboard() {
               "Active listings",
               shop.status === "APPROVED"
                 ? listings.filter(
-                    (item) => item.status === "ACTIVE" && !item.expired,
+                    (item) =>
+                      item.status === "ACTIVE" &&
+                      !item.expired &&
+                      !item.needsClassificationCorrection,
                   ).length
                 : 0,
             ],
