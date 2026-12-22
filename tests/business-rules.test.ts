@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canReviewShop } from "../src/lib/moderation";
 import { productInput, shopInput } from "../src/lib/validation";
 import {
+  discountLabel,
   discountPercent,
   formatMMK,
   mapsDirections,
@@ -153,5 +154,46 @@ describe("shop verification and location", () => {
         ),
       ).toBe(false);
     }
+  });
+});
+
+describe("discount display", () => {
+  it.each([
+    [15000, 9000, "40% OFF"],
+    [10000, 9999, "Less than 1% off"],
+    [1000, 991, "Less than 1% off"],
+    [100, 99, "1% OFF"],
+    [2, 1, "50% OFF"],
+    [2000000000, 1, "99% OFF"],
+    [200, 1, "99% OFF"],
+    [100, 1, "99% OFF"],
+  ])(
+    "formats an actual discount consistently",
+    (original, discounted, label) => {
+      expect(discountLabel(original, discounted)).toBe(label);
+    },
+  );
+
+  it.each([
+    [0, 1],
+    [1, 0],
+    [50, 50],
+    [50, 51],
+    [50, -1],
+    [10.5, 5],
+    [Infinity, 1],
+    [50, NaN],
+  ])("omits an invalid discount", (original, discounted) =>
+    expect(discountLabel(original, discounted)).toBeNull(),
+  );
+
+  it("formats whole kyat consistently", () => {
+    expect([1, 1000, 9000, 15000, 2000000000].map(formatMMK)).toEqual([
+      "1 MMK",
+      "1,000 MMK",
+      "9,000 MMK",
+      "15,000 MMK",
+      "2,000,000,000 MMK",
+    ]);
   });
 });

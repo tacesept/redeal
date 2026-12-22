@@ -142,7 +142,12 @@ export default async function ReportReview({
           <h2>Current target information</h2>
           <EvidenceDetails evidence={current} />
           <Photo
-            src={photoPath(product ? "product" : "shop", current.id, true)}
+            src={photoPath(
+              product ? "product" : "shop",
+              current.id,
+              true,
+              product?.updatedAt ?? shop?.updatedAt,
+            )}
             alt="Current target photo"
             className="form-photo"
           />

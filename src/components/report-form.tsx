@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Flag } from "lucide-react";
 import { submitReport } from "@/app/account/actions";
 import { reportReasons } from "@/data/options";
+import { authPath } from "@/lib/auth-return";
 import { getViewer } from "@/lib/permissions";
 import { ActionForm } from "./action-form";
 import { Field, Select } from "./ui";
@@ -18,7 +19,13 @@ export async function ReportForm({
   const label = type === "PRODUCT" ? "Report product" : "Report shop";
   if (!viewer)
     return (
-      <Link className="text-link inline" href="/login">
+      <Link
+        className="text-link inline"
+        href={authPath(
+          "/login",
+          `/${type === "PRODUCT" ? "products" : "shops"}/${id}`,
+        )}
+      >
         <Flag size={15} aria-hidden /> Sign in to {label.toLowerCase()}
       </Link>
     );

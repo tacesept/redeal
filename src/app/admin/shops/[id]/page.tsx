@@ -64,7 +64,12 @@ export default async function ShopReview({
       </PageHeading>
       <div className="detail-grid">
         <Photo
-          src={photoPath(correction ? "correction" : "shop", shop.id, true)}
+          src={photoPath(
+            correction ? "correction" : "shop",
+            shop.id,
+            true,
+            shop.updatedAt,
+          )}
           alt={details.name}
           className="detail-photo"
         />

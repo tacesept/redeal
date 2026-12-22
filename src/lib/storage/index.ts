@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { del, get, put } from "@vercel/blob";
+import { storageConfig } from "../environment";
 
 const directory =
   process.env.IMAGE_STORAGE_DIRECTORY || join(process.cwd(), ".uploads");
@@ -17,13 +18,7 @@ const legacyPublicReference = new RegExp(
 const demoReference = /^\/demo\/([a-z-]+\.jpg)$/;
 
 export function storageDriver() {
-  const selected =
-    process.env.IMAGE_STORAGE_DRIVER || (process.env.VERCEL ? "blob" : "local");
-  if (selected !== "local" && selected !== "blob")
-    throw new Error("Invalid image storage driver.");
-  if (process.env.VERCEL && selected !== "blob")
-    throw new Error("Vercel requires Blob image storage.");
-  return selected;
+  return storageConfig(process.env).driver;
 }
 
 export function knownPhotoReference(reference: string) {
@@ -62,7 +57,7 @@ async function readDiskImage(path: string) {
 export async function readImage(reference: string) {
   const local = localReference.exec(reference);
   if (local) {
-    if (process.env.VERCEL) return null;
+    if (storageDriver() !== "local") return null;
     const body = await readDiskImage(
       join(/* turbopackIgnore: true */ directory, local[1]),
     );
@@ -71,6 +66,7 @@ export async function readImage(reference: string) {
 
   const privateBlob = privateReference.exec(reference);
   if (privateBlob) {
+    if (storageDriver() !== "blob") return null;
     const result = await get(privateBlob[1], {
       access: "private",
       useCache: false,
@@ -103,7 +99,7 @@ export async function readImage(reference: string) {
 export async function deleteManagedImage(reference: string) {
   const local = localReference.exec(reference);
   if (local) {
-    if (process.env.VERCEL)
+    if (storageDriver() !== "local")
       throw new Error("Local photo storage is unavailable on Vercel.");
     try {
       await unlink(join(/* turbopackIgnore: true */ directory, local[1]));
@@ -113,7 +109,8 @@ export async function deleteManagedImage(reference: string) {
     return;
   }
   const privateBlob = privateReference.exec(reference);
-  if (!privateBlob) throw new Error("This image is outside managed storage.");
+  if (!privateBlob || storageDriver() !== "blob")
+    throw new Error("This image is outside managed storage.");
   await del(privateBlob[1]);
 }
 

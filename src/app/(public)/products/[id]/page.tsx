@@ -40,7 +40,7 @@ export default async function ProductDetail({
         </Link>
         <div className="detail-grid">
           <Photo
-            src={photoPath("product", product.id)}
+            src={photoPath("product", product.id, false, product.updatedAt)}
             alt={product.name}
             className="detail-photo"
             eager

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { products, shops } from "@/db/schema";
 import {
-  discountPercent,
+  discountLabel,
   formatMMK,
   formatYangon,
   mapsDirections,
@@ -21,11 +21,8 @@ type Product = typeof products.$inferSelect;
 type Shop = typeof shops.$inferSelect;
 
 export function Discount({ product }: { product: Product }) {
-  return (
-    <span className="discount">
-      {discountPercent(product.originalPrice, product.discountedPrice)}% OFF
-    </span>
-  );
+  const label = discountLabel(product.originalPrice, product.discountedPrice);
+  return label ? <span className="discount">{label}</span> : null;
 }
 
 export function Prices({ product }: { product: Product }) {
@@ -55,7 +52,10 @@ export function ProductCard({
         aria-label={product.name}
       >
         <div className="deal-image">
-          <Photo src={photoPath("product", product.id)} alt={product.name} />
+          <Photo
+            src={photoPath("product", product.id, false, product.updatedAt)}
+            alt={product.name}
+          />
           <Discount product={product} />
         </div>
         <div className="deal-body">

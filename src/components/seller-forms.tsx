@@ -97,6 +97,7 @@ export function ShopForm({ shop }: { shop?: typeof shops.$inferSelect }) {
               shop.proposedCorrection ? "correction" : "shop",
               shop.id,
               true,
+              shop.updatedAt,
             )}
             alt={details.name}
             className="form-photo"
@@ -213,7 +214,7 @@ export function ProductForm({
         </Field>
         {product && (
           <Photo
-            src={photoPath("product", product.id, true)}
+            src={photoPath("product", product.id, true, product.updatedAt)}
             alt={product.name}
             className="form-photo"
           />

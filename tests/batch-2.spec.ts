@@ -29,6 +29,7 @@ async function loginBuyer(page: Page, pool: Pool, origin: string) {
     name: "QA Buyer",
     password: "ReDeal-demo-2026!",
     role: "BUYER",
+    verifiedFixture: true,
   });
   await login(page, account, origin);
 }
@@ -450,6 +451,25 @@ test("report snapshots preserve original pricing and address, and photos follow 
     ).toBe(404);
     await guest.goto(productPath(item.id));
     await expect(guest.getByRole("heading", { name: item.name })).toBeVisible();
+    const guestPhoto = guest.getByRole("img", { name: item.name });
+    await expect(guestPhoto).toHaveClass("photo-placeholder");
+    const frame = await guestPhoto.boundingBox();
+
+    await seller.goto(edit);
+    await expect(seller.getByRole("img", { name: item.name })).toHaveClass(
+      "photo-placeholder",
+    );
+    await replace("bread.jpg");
+    await guest.reload();
+    await expect(guestPhoto).toHaveJSProperty("complete", true);
+    expect(
+      await guestPhoto.evaluate(
+        (img) => (img as HTMLImageElement).naturalWidth,
+      ),
+    ).toBeGreaterThan(0);
+    const replacementFrame = await guestPhoto.boundingBox();
+    expect(replacementFrame?.width).toBe(frame?.width);
+    expect(replacementFrame?.height).toBe(frame?.height);
 
     const { rows: files } = await pool.query<{ id: string; reference: string }>(
       "select id, reference from photo_files where reference in ($1,$2)",
@@ -461,7 +481,7 @@ test("report snapshots preserve original pricing and address, and photos follow 
     const photoRow = (ref: string) =>
       admin.getByRole("row").filter({
         has: admin.locator(
-          `img[src="/api/photos/file/${fileId(ref)}?view=private"]`,
+          `img[src$="/api/photos/file/${fileId(ref)}?view=private"]`,
         ),
       });
     await expect(
@@ -524,10 +544,18 @@ test("report snapshots preserve original pricing and address, and photos follow 
   }
 });
 
-test("missing files and local storage errors leave listing pages working", async ({
+test("missing, invalid and inaccessible photos preserve desktop and mobile layouts", async ({
+  browser,
   page,
+  baseURL,
 }) => {
   const pool = new Pool({ connectionString: testDatabase() });
+  const mobile = await browser.newPage({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
   try {
     const missing = await fixture(
       pool,
@@ -545,19 +573,41 @@ test("missing files and local storage errors leave listing pages working", async
       "Storage error photo",
       `/api/images/${filename}`,
     );
+    const invalid = await fixture(
+      pool,
+      shop(2),
+      "Invalid photo",
+      "/invalid/user-supplied.jpg",
+    );
     for (const [item, status] of [
       [missing, 404],
       [broken, 503],
+      [invalid, 404],
     ] as const) {
-      await page.goto(productPath(item.id));
-      await expect(
-        page.getByRole("heading", { name: item.name }),
-      ).toBeVisible();
+      for (const viewport of [page, mobile]) {
+        await viewport.goto(productPath(item.id));
+        await expect(
+          viewport.getByRole("heading", { name: item.name }),
+        ).toBeVisible();
+        const placeholder = viewport.getByRole("img", { name: item.name });
+        await expect(placeholder).toHaveClass("photo-placeholder");
+        const frame = await placeholder.boundingBox();
+        expect(frame?.width).toBeGreaterThan(0);
+        expect(frame?.height).toBeGreaterThan(0);
+        if (viewport === mobile)
+          expect(
+            await mobile.evaluate(() => document.documentElement.scrollWidth),
+          ).toBeLessThanOrEqual(390);
+      }
       expect(
         (await page.request.get(`/api/photos/product/${item.id}`)).status(),
       ).toBe(status);
     }
+    await mobile.goto(`/?q=${encodeURIComponent(missing.name)}`);
+    await expect(mobile.getByRole("img", { name: missing.name })).toHaveClass(
+      "photo-placeholder",
+    );
   } finally {
-    await pool.end();
+    await Promise.all([mobile.close(), pool.end()]);
   }
 });

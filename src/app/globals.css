@@ -305,6 +305,13 @@ input[type="file"]::file-selector-button {
   overflow: hidden;
   background: #dfe7d7;
 }
+.photo-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--deep);
+}
 .photo img {
   object-fit: cover;
 }

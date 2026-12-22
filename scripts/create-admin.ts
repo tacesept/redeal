@@ -41,7 +41,9 @@ async function main() {
       throw new Error(
         "That email already exists. Use a new administrator email.",
       );
-    console.log("Administrator created.");
+    console.log(
+      "Administrator created. Request a verification link on the sign-in page before signing in.",
+    );
   } finally {
     await pool.end();
   }

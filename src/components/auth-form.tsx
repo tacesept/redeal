@@ -2,31 +2,28 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Field } from "./ui";
 import { authClient } from "@/lib/auth-client";
+import { authPath } from "@/lib/auth-return";
+import { useAuthFormReady } from "./use-auth-form-ready";
 import {
   email as emailRule,
   name as nameRule,
   password as passwordRule,
 } from "@/lib/validation";
 
-const subscribe = () => () => {};
-
 export function AuthForm({
   signup = false,
   seller = false,
+  returnTo,
 }: {
   signup?: boolean;
   seller?: boolean;
+  returnTo?: string | null;
 }) {
   const router = useRouter();
-  // Keep native credential controls disabled until the client can handle submission.
-  const ready = useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  );
+  const ready = useAuthFormReady();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -59,20 +56,28 @@ export function AuthForm({
               email: email.data,
               password,
               role: seller ? "SELLER" : "BUYER",
+              callbackURL: authPath("/login", returnTo),
             })
           : await authClient.signIn.email({ email: email.data, password });
       if (result.error) {
+        if (!signup && result.error.code === "EMAIL_NOT_VERIFIED") {
+          router.push(authPath("/verify-email", returnTo));
+          return;
+        }
         setError(
           result.error.status === 429
             ? "Too many attempts. Try again in a minute."
             : signup
-              ? "Could not create an account. Check your details or try signing in."
+              ? "Could not submit registration. Check your details and try again."
               : "The email or password is incorrect.",
         );
         return;
       }
-      router.push(seller ? "/seller/onboarding" : "/account");
-      router.refresh();
+      if (signup) {
+        router.push(authPath("/verify-email?sent=1", returnTo));
+      } else {
+        window.location.assign(authPath("/login", returnTo));
+      }
     } catch {
       setError("The request failed. Try again.");
     } finally {
@@ -131,11 +136,21 @@ export function AuthForm({
       <p className="muted">
         {signup ? (
           <>
-            Have an account? <Link href="/login">Sign in</Link>
+            Have an account?{" "}
+            <Link href={authPath("/login", returnTo)}>Sign in</Link>
           </>
         ) : (
           <>
-            New here? <Link href="/register">Create an account</Link>
+            New here?{" "}
+            <Link href={authPath("/register", returnTo)}>
+              Create an account
+            </Link>
+            <br />
+            <Link href="/forgot-password">Forgot password?</Link>
+            <br />
+            <Link href={authPath("/verify-email", returnTo)}>
+              Resend verification email
+            </Link>
           </>
         )}
       </p>

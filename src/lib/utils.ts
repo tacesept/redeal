@@ -6,8 +6,23 @@ const yangonTime = new Intl.DateTimeFormat("en-GB", {
 });
 
 export const formatMMK = (amount: number) => `${money.format(amount)} MMK`;
-export const discountPercent = (original: number, discounted: number) =>
-  Math.round(((original - discounted) * 100) / original);
+export function discountPercent(original: number, discounted: number) {
+  if (
+    !Number.isSafeInteger(original) ||
+    !Number.isSafeInteger(discounted) ||
+    discounted <= 0 ||
+    discounted >= original
+  )
+    return null;
+  return ((original - discounted) * 100) / original;
+}
+
+export function discountLabel(original: number, discounted: number) {
+  const percent = discountPercent(original, discounted);
+  if (percent === null) return null;
+  if (percent < 1) return "Less than 1% off";
+  return `${Math.min(99, Math.round(percent))}% OFF`;
+}
 export const formatYangon = (date: Date) => yangonTime.format(date);
 export const mapsDirections = (latitude: number, longitude: number) =>
   `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`;

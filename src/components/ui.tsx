@@ -1,33 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-export function Photo({
-  src,
-  alt,
-  className = "",
-  eager = false,
-  sizes = "(max-width: 640px) 100vw, (max-width: 950px) 50vw, 33vw",
-}: {
-  src: string;
-  alt: string;
-  className?: string;
-  eager?: boolean;
-  sizes?: string;
-}) {
-  return (
-    <div className={`photo ${className}`}>
-      <Image
-        src={src}
-        alt={alt}
-        fill
-        sizes={sizes}
-        unoptimized
-        preload={eager}
-      />
-    </div>
-  );
-}
+export { Photo } from "./photo";
 
 export function Field({
   label,

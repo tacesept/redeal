@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Pool } from "pg";
 import { clearTestAuthLimits, testDatabase } from "./test-database";
+import { mailLink } from "./test-mail";
 import { toYangonInput } from "../src/lib/utils";
 
 test.beforeAll(clearTestAuthLimits);
@@ -26,6 +27,20 @@ async function register(page: Page, email: string, seller = false) {
   expect(new URL((await submitted).url()).searchParams.has("password")).toBe(
     false,
   );
+  await expect(
+    page.getByRole("heading", { name: "Verify your email" }),
+  ).toBeVisible();
+  const link = await mailLink(
+    email,
+    "Verify your ReDeal email",
+    new URL(page.url()).origin,
+  );
+  await page.goto(link.href);
+  await expect(page.getByRole("status")).toHaveText(
+    "Email verified. You can now sign in.",
+  );
+  await login(page, email);
+  if (seller) await page.getByRole("link", { name: "Register shop" }).click();
 }
 
 async function login(page: Page, email: string) {
@@ -40,6 +55,7 @@ async function login(page: Page, email: string) {
   expect(new URL((await submitted).url()).searchParams.has("password")).toBe(
     false,
   );
+  await expect(page).not.toHaveURL(/\/login(?:[?#]|$)/);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   expect(new URL(page.url()).searchParams.has("password")).toBe(false);
 }
@@ -204,7 +220,11 @@ test("seller, buyer, and admin complete the listing and moderation workflow", as
     const photo = await buyer
       .getByRole("img", { name: productName })
       .getAttribute("src");
-    expect(photo).toBe(`/api/photos/product/${productPath.split("/").pop()}`);
+    const photoUrl = new URL(photo!, info.project.use.baseURL);
+    expect(photoUrl.origin).toBe(info.project.use.baseURL);
+    expect(photoUrl.pathname).toBe(
+      `/api/photos/product/${productPath.split("/").pop()}`,
+    );
     const photoResponse = await buyer.request.get(photo!);
     expect(photoResponse.status()).toBe(200);
     expect(photoResponse.headers()["content-type"]).toBe("image/webp");

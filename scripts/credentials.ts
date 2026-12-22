@@ -12,8 +12,19 @@ export async function createCredentials(
     password: string;
     name: string;
     role: Role;
+    verifiedFixture?: boolean;
   },
 ) {
+  if (
+    input.verifiedFixture &&
+    (process.env.NODE_ENV === "production" ||
+      process.env.VERCEL ||
+      process.env.VERCEL_ENV === "production" ||
+      process.env.VERCEL_ENV === "preview" ||
+      !/^[a-z0-9-]+@redeal\.test$/.test(input.email))
+  ) {
+    throw new Error("Only local demo accounts can start verified.");
+  }
   const database = drizzle(pool);
   const id = randomUUID();
   const password = await hashPassword(input.password);
@@ -25,6 +36,7 @@ export async function createCredentials(
         email: input.email,
         name: input.name,
         role: input.role,
+        emailVerified: input.verifiedFixture === true,
       })
       .onConflictDoNothing({ target: user.email })
       .returning({ id: user.id });

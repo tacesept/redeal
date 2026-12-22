@@ -1,7 +1,9 @@
 import "./load-env";
-import { eq } from "drizzle-orm";
+import { verifyPassword } from "better-auth/crypto";
+import { and, eq } from "drizzle-orm";
 import { db, pool } from "../src/db";
 import {
+  account,
   moderationEvents,
   products,
   reports,
@@ -254,6 +256,8 @@ async function seed() {
   if (
     process.env.NODE_ENV === "production" ||
     process.env.VERCEL ||
+    process.env.VERCEL_ENV === "production" ||
+    process.env.VERCEL_ENV === "preview" ||
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   ) {
     throw new SeedInputError(
@@ -269,17 +273,46 @@ async function seed() {
       email,
       role,
       password,
+      verifiedFixture: true,
     });
     if (created) {
       ids[key] = created;
     } else {
       const [existing] = await db
-        .select({ id: user.id, role: user.role })
+        .select({
+          id: user.id,
+          role: user.role,
+          name: user.name,
+          verified: user.emailVerified,
+          hash: account.password,
+        })
         .from(user)
+        .leftJoin(
+          account,
+          and(
+            eq(account.userId, user.id),
+            eq(account.providerId, "credential"),
+          ),
+        )
         .where(eq(user.email, email))
         .limit(1);
       if (!existing || existing.role !== role)
         throw new SeedInputError(`Demo account conflict for ${email}.`);
+      if (!existing.verified) {
+        if (
+          existing.name !== name ||
+          !existing.hash ||
+          !(await verifyPassword({ hash: existing.hash, password }))
+        ) {
+          throw new SeedInputError(
+            `Unverified demo account conflict for ${email}.`,
+          );
+        }
+        await db
+          .update(user)
+          .set({ emailVerified: true })
+          .where(eq(user.id, existing.id));
+      }
       ids[key] = existing.id;
     }
   }
